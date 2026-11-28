@@ -1,0 +1,66 @@
+name: Build IronDiary Cloud
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source
+        run: tar -xJf irondiary-cloud-src.tar.xz
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install
+        working-directory: irondiary-cloud
+        run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          echo "$KS" | base64 -d > ~/.android/debug.keystore
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep SHA1
+      - name: Web version
+        working-directory: irondiary-cloud
+        env:
+          WEB_CLIENT_ID: 837493451529-ntd5n0foe0dl17al4hcp06j08h2ink20.apps.googleusercontent.com
+        run: node scripts/build-pwa.mjs
+      - name: Android app
+        working-directory: irondiary-cloud
+        run: |
+          npm run android:prepare
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../IronDiary-Cloud.apk
+      - name: Publish APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: IronDiary Cloud
+          files: irondiary-cloud/IronDiary-Cloud.apk
+          make_latest: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: irondiary-cloud/site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
